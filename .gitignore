@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Recall index (don't commit personal data)
+.recall/
+.recall_demo/
+.recall_debug/
+
+# Tauri
+recall-desktop/node_modules/
+recall-desktop/dist/
+recall-desktop/src-tauri/target/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test artifacts
+/tmp/
+*.log

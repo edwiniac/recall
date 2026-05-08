@@ -1,0 +1,153 @@
+name: Recall CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'recall/**'
+      - 'recall-desktop/**'
+      - 'pyproject.toml'
+  pull_request:
+    paths:
+      - 'recall/**'
+      - 'recall-desktop/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Python Tests ────────────────────────────────────────
+  python-test:
+    name: Python ${{ matrix.python-version }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ['3.12']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install Recall
+        run: |
+          pip install -e ".[keyword]"
+
+      - name: Run tests
+        run: |
+          python -c "
+          from recall.parsers import FormatSniffer
+          sniffer = FormatSniffer()
+          assert sniffer.sniff('/tmp/test.pdf')['format'] == 'pdf'
+          assert sniffer.sniff('/tmp/test.docx')['format'] == 'docx'
+          assert sniffer.sniff('/tmp/test.md')['format'] == 'markdown'
+          print('✅ Format detection OK')
+          "
+
+      - name: Verify CLI
+        run: |
+          python -m recall.cli --help
+
+  # ── Desktop App Builds ──────────────────────────────────
+  desktop-build:
+    name: Tauri ${{ matrix.platform }}
+    needs: python-test
+    runs-on: ${{ matrix.runs_on }}
+    strategy:
+      matrix:
+        include:
+          - platform: macos-arm64
+            runs_on: macos-latest
+            target: aarch64-apple-darwin
+          - platform: linux-x64
+            runs_on: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - platform: windows-x64
+            runs_on: windows-latest
+            target: x86_64-pc-windows-msvc
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux deps
+        if: matrix.platform == 'linux-x64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Install frontend deps
+        working-directory: ./recall-desktop
+        run: npm ci
+
+      - name: Build Tauri app
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: ./recall-desktop
+          args: --target ${{ matrix.target }}
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: recall-${{ matrix.platform }}
+          path: |
+            recall-desktop/src-tauri/target/${{ matrix.target }}/release/bundle/
+            recall-desktop/src-tauri/target/release/bundle/
+
+  # ── Python Package Build ────────────────────────────────
+  python-package:
+    name: Build Python package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build package
+        run: |
+          pip install build
+          python -m build
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: recall-python-package
+          path: dist/
+
+  # ── Integration Smoke Test ──────────────────────────────
+  integration-test:
+    name: Integration smoke test
+    needs: python-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Recall
+        run: pip install -e ".[keyword]"
+
+      - name: Run demo
+        run: python demo.py
